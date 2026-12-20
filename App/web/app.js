@@ -62,7 +62,7 @@
   function pRoman(s) { return String(s).replace(/b(?=[IViv])/g, '♭').replace(/#(?=[IViv])/g, '♯'); }
   function pText(s) {
     return esc(s).replace(/\b([A-G])b(?=[\s\d)\/,;:.m(a+°ø–→-]|maj|dim|aug|sus|add|$)/g, '$1♭').replace(/\b([A-G])#/g, '$1♯')
-      .replace(/(^|[\s(–→\/-])b(?=[IViv])/g, '$1♭').replace(/(^|[\s(–→\/-])#(?=[IViv])/g, '$1♯').replace(/(\d)b(?=\d)/g, '$1♭').replace(/7#(?=\d)/g, '7♯');
+      .replace(/(^|[\s(–→\/-])b(?=(?:[IV]+|[iv]+)(?![a-uw-z]))/g, '$1♭').replace(/(^|[\s(–→\/-])#(?=(?:[IV]+|[iv]+)(?![a-uw-z]))/g, '$1♯').replace(/(\d)b(?=\d)/g, '$1♭').replace(/7#(?=\d)/g, '7♯');
   }
   function symHTML(c) { return '<span class="r">' + esc(pRoot(c.name)) + '</span><span class="q">' + esc(pQual(Q[c.q].sym)) + '</span>'; }
   function symText(c) { return pRoot(c.name) + pQual(Q[c.q].sym); }
@@ -90,32 +90,32 @@
   function addToBuilder(c) { var b = builder(); if (b.length >= 8) { toast('Create holds up to 8 chords'); return false; } b.push(c); setBuilder(b); toast(symText(c) + ' added to Create'); haptic('light'); return true; }
 
   /* ================= chord diagram (SVG) ================= */
+  // Chord diagram: strings vertical (low E on the left, or mirrored for left-handers), finger numbers in the dots,
+  // barres drawn from the shape's fingering, the starting fret written as "5fr", root notes in the accent colour.
   function diagram(v, root, small) {
-    var f = v.frets.slice(), lefty = setting('lefty');
-    if (lefty) f.reverse();
-    var fr = f.filter(function (x) { return x !== null && x > 0; });
+    var lefty = setting('lefty');
+    var col = function (s) { return lefty ? 5 - s : s; };
+    var fr = v.frets.filter(function (x) { return x !== null && x > 0; });
     var max = fr.length ? Math.max.apply(null, fr) : 0, min = fr.length ? Math.min.apply(null, fr) : 0;
     var base = max <= 4 ? 1 : min, rows = Math.max(4, max - base + 1);
-    var W = 112, H = 30 + rows * 22 + 8, x0 = 22, gx = 14, y0 = 26, gy = 22;
+    var x0 = 30, gx = 14, y0 = 26, gy = 22, W = x0 + 5 * gx + 14, H = y0 + rows * gy + 10;
     var s = '<svg class="dia' + (small ? ' sm' : '') + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Chord diagram ' + esc(v.tab) + '">';
     for (var i = 0; i <= rows; i++) s += '<line x1="' + x0 + '" x2="' + (x0 + 5 * gx) + '" y1="' + (y0 + i * gy) + '" y2="' + (y0 + i * gy) + '" class="fl' + (i === 0 && base === 1 ? ' nut' : '') + '"/>';
     for (var k = 0; k < 6; k++) s += '<line y1="' + y0 + '" y2="' + (y0 + rows * gy) + '" x1="' + (x0 + k * gx) + '" x2="' + (x0 + k * gx) + '" class="sl"/>';
-    if (base > 1) s += '<text x="' + (x0 - 6) + '" y="' + (y0 + gy * 0.68) + '" class="bf" text-anchor="end">' + base + '</text>';
-    var lowest = fr.length ? min : 0, atLow = [];
-    f.forEach(function (x, k) { if (x === lowest && x > 0) atLow.push(k); });
-    if (atLow.length >= 3 && base > 1 || atLow.length >= 4) {
-      var a = atLow[0], b = atLow[atLow.length - 1], yy = y0 + (lowest - base + 0.5) * gy;
-      s += '<rect x="' + (x0 + a * gx - 6) + '" y="' + (yy - 6) + '" width="' + ((b - a) * gx + 12) + '" height="12" rx="6" class="barre"/>';
-    }
-    var strOrder = lefty ? [5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5];
-    f.forEach(function (x, k) {
-      var cx = x0 + k * gx, sIdx = strOrder[k];
-      if (x === null) s += '<text x="' + cx + '" y="' + (y0 - 8) + '" class="mk" text-anchor="middle">×</text>';
-      else {
-        var isRoot = mod(E.OPEN_STR[sIdx] + x) === mod(root);
-        if (x === 0) s += '<circle cx="' + cx + '" cy="' + (y0 - 12) + '" r="4.2" class="open' + (isRoot ? ' root' : '') + '"/>';
-        else s += '<circle cx="' + cx + '" cy="' + (y0 + (x - base + 0.5) * gy) + '" r="5.6" class="dot' + (isRoot ? ' root' : '') + '"/>';
-      }
+    if (base > 1) s += '<text x="' + (x0 - 5) + '" y="' + (y0 + gy * 0.68) + '" class="bf" text-anchor="end">' + base + 'fr</text>';
+    var yOf = function (fret) { return y0 + (fret - base + 0.5) * gy; };
+    (v.barres || []).forEach(function (b) {
+      var a = Math.min(col(b.from), col(b.to)), z = Math.max(col(b.from), col(b.to));
+      s += '<rect x="' + (x0 + a * gx - 6.5) + '" y="' + (yOf(b.fret) - 6.5) + '" width="' + ((z - a) * gx + 13) + '" height="13" rx="6.5" class="barre"/>';
+    });
+    var fingers = v.fingers || [];
+    v.frets.forEach(function (x, sIdx) {
+      var cx = x0 + col(sIdx) * gx;
+      if (x === null) { s += '<text x="' + cx + '" y="' + (y0 - 8) + '" class="mk" text-anchor="middle">×</text>'; return; }
+      var isRoot = mod(E.OPEN_STR[sIdx] + x) === mod(root);
+      if (x === 0) { s += '<circle cx="' + cx + '" cy="' + (y0 - 12) + '" r="4.2" class="open' + (isRoot ? ' root' : '') + '"/>'; return; }
+      s += '<circle cx="' + cx + '" cy="' + yOf(x) + '" r="6.2" class="dot' + (isRoot ? ' root' : '') + '"/>';
+      if (fingers[sIdx]) s += '<text x="' + cx + '" y="' + (yOf(x) + 3.4) + '" class="fg" text-anchor="middle">' + fingers[sIdx] + '</text>';
     });
     return s + '</svg>';
   }
@@ -360,10 +360,21 @@
 
   // ---------- CREATE
   var createFilter = 'all';
+  var SEC_DEF = { from: 'verse', to: 'chorus', count: 4, colour: 1, modes: ['parallel', 'mixolydian'], passing: false, feel: 'same', size: 'match' };
+  var SEC_LABEL = { intro: 'Intro', verse: 'Verse', prechorus: 'Pre-chorus', chorus: 'Chorus / refrain', bridge: 'Bridge', outro: 'Outro' };
+  var MODE_LABEL = { parallel: 'Parallel key', dorian: 'Dorian', mixolydian: 'Mixolydian', lydian: 'Lydian', phrygian: 'Phrygian', harmonic: 'Harmonic minor' };
+  function secOpts() { return Object.assign({}, SEC_DEF, Store.get('section', {})); }
+  function setSecOpt(k, v) { var o = secOpts(); o[k] = v; Store.set('section', o); }
+  var secSeed = 1;
   PAGES.create = function () {
     var b = builder(), dice = Store.get('dice', { n: 4, mode: 'simple', sameKey: false });
-    var h = '<p class="explain">Pick any chords — they don\'t need to fit together. Then tap <b>Create progression</b> to get several ways to play them, each with its feeling explained.</p>';
-    h += '<div class="card builder"><div class="card-h"><b>Your chords</b><span class="aside">' + b.length + '/8</span></div>' +
+    var mode = Store.get('createMode', 'arrange'), so = secOpts();
+    var h = '<div class="seg">' + [['arrange', 'Arrange my chords'], ['section', 'Build a song section']].map(function (m) {
+      return '<button class="' + (mode === m[0] ? 'on' : '') + '" data-act="cmode" data-m="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div>';
+    h += mode === 'arrange'
+      ? '<p class="explain">Pick any chords — they don\'t need to fit together. Then tap <b>Create progression</b> to get several ways to play them, each with its feeling explained.</p>'
+      : '<p class="explain">Enter the chords of one part of your song, say which part it is, and let the app write another part that fits — with as much colour from other modes as you like.</p>';
+    h += '<div class="card builder"><div class="card-h"><b>' + (mode === 'section' ? 'Your ' + esc(SEC_LABEL[so.from].toLowerCase()) + ' chords' : 'Your chords') + '</b><span class="aside">' + b.length + '/8</span></div>' +
       '<div class="chips wrap big" data-seq="bld">' + (b.length ? b.map(function (c, i) { return chip(c, { i: i, ctx: 'b:' + i }); }).join('') : '<span class="empty">No chords yet — add some or roll the dice.</span>') + '</div>' +
       '<div class="row gap"><button class="btn" data-act="nav" data-to="chords/pick">+ Add chord</button><button class="btn" data-act="dice">🎲 Random</button>' +
       (b.length ? '<button class="btn ghost" data-act="b-clear">Clear</button>' : '') + '</div>' +
@@ -372,12 +383,70 @@
       '<div class="opt col"><span>Chord types</span><div class="seg small">' + [['simple', 'Simple'], ['sevenths', 'With 7ths'], ['any', 'Anything']].map(function (m) { return '<button class="' + (dice.mode === m[0] ? 'on' : '') + '" data-act="dice-mode" data-m="' + m[0] + '">' + m[1] + '</button>'; }).join('') + '</div></div>' +
       '<label class="opt"><span>Keep them in one key</span><input type="checkbox" class="sw" data-act="dice-key"' + (dice.sameKey ? ' checked' : '') + '></label></details></div>';
     if (b.length) h += '<div class="row gap">' + playBtn(regList('bld', b, { loop: setting('loop') }), '▶ Play as is', '') + '</div>';
+    if (mode === 'section') {
+      h += sectionFormHTML(so, b);
+      var sr = Store.get('secResults', null);
+      if (sr && sr.options) h += sectionResultsHTML(sr);
+      return { title: 'Create', html: h };
+    }
     h += '<button class="btn primary wide xl" data-act="create"' + (b.length < 2 ? ' disabled' : '') + '>✦ Create progression</button>';
     if (b.length < 2) h += '<p class="hint c">Add at least 2 chords.</p>';
     var res = Store.get('results', null);
     if (res && res.options) h += resultsHTML(res);
     return { title: 'Create', html: h };
   };
+  function pills(k, list, cur, labels) {
+    return '<div class="pills">' + list.map(function (v) { return '<button class="pill' + (String(cur) === String(v) ? ' on' : '') + '" data-act="sec-set" data-k="' + k + '" data-v="' + v + '">' + esc(labels[v] || v) + '</button>'; }).join('') + '</div>';
+  }
+  function sectionFormHTML(so, b) {
+    var h = '<div class="card form sec-form">';
+    h += '<div class="opt col"><span>My chords are the…</span>' + pills('from', ['verse', 'prechorus', 'chorus', 'bridge', 'intro'], so.from, SEC_LABEL) + '</div>';
+    h += '<div class="opt col"><span>Build me a…</span>' + pills('to', ['intro', 'verse', 'prechorus', 'chorus', 'bridge', 'outro'], so.to, SEC_LABEL) + '</div>';
+    h += '<div class="opt"><span>Number of chords</span><div class="stepper"><button data-act="sec-n" data-d="-1">−</button><b>' + so.count + '</b><button data-act="sec-n" data-d="1">+</button></div></div>';
+    h += '<div class="opt col"><span>Modal colour<small>Chords borrowed from other modes on the same home note</small></span><div class="seg small">' +
+      [[0, 'None'], [1, 'A little'], [2, 'Lots']].map(function (c) { return '<button class="' + (so.colour === c[0] ? 'on' : '') + '" data-act="sec-set" data-k="colour" data-v="' + c[0] + '">' + c[1] + '</button>'; }).join('') + '</div></div>';
+    if (so.colour) h += '<div class="opt col"><span>Borrow from</span><div class="pills">' + G.MODES.map(function (m) {
+      return '<button class="pill' + (so.modes.indexOf(m) >= 0 ? ' on' : '') + '" data-act="sec-mode" data-m="' + m + '">' + esc(MODE_LABEL[m]) + '</button>'; }).join('') + '</div></div>';
+    h += '<label class="opt"><span>Passing chords<small>Secondary dominants and passing diminished chords</small></span><input type="checkbox" class="sw" data-act="sec-passing"' + (so.passing ? ' checked' : '') + '></label>';
+    h += '<div class="opt col"><span>Feel</span><div class="seg small">' + [['same', 'Same'], ['brighter', 'Brighter'], ['darker', 'Darker'], ['tense', 'More tension']].map(function (f) {
+      return '<button class="' + (so.feel === f[0] ? 'on' : '') + '" data-act="sec-set" data-k="feel" data-v="' + f[0] + '">' + f[1] + '</button>'; }).join('') + '</div></div>';
+    h += '<div class="opt col"><span>Chord size</span><div class="seg small">' + [['match', 'Like mine'], [0, 'Triads'], [1, '7ths']].map(function (f) {
+      return '<button class="' + (String(so.size) === String(f[0]) ? 'on' : '') + '" data-act="sec-set" data-k="size" data-v="' + f[0] + '">' + f[1] + '</button>'; }).join('') + '</div></div>';
+    h += '</div>';
+    h += '<button class="btn primary wide xl" data-act="build-sec"' + (b.length < 1 ? ' disabled' : '') + '>✦ Build my ' + esc(G.ROLE_NAME[so.to]) + '</button>';
+    if (!b.length) h += '<p class="hint c">Add the chords of your ' + esc(G.ROLE_NAME[so.from]) + ' first.</p>';
+    return h;
+  }
+  function sectionResultsHTML(res) {
+    var k = res.key, o0 = res.opts;
+    var h = '<div class="keybox"><div><div class="cap">Your key</div><b>' + pText(k.name) + '</b></div><div class="aside">Built from the chords of ' + pText(k.name) +
+      (o0.colour ? ', plus chords borrowed from ' + o0.modes.map(function (m) { return MODE_LABEL[m]; }).join(', ') : '') + (o0.passing ? ', with passing chords' : '') + '.</div></div>';
+    h += '<div class="legend-row"><span><i class="lg borrowed"></i>borrowed from another mode</span><span><i class="lg passing"></i>passing chord</span></div>';
+    res.options.forEach(function (o, oi) {
+      var chords = o.chords.map(function (c) { return mk(c.pc, c.q, c.name); });
+      var song = o.song.map(function (c) { return mk(c.pc, c.q, c.name); });
+      var bpm = setting('useSuggestedTempo') ? o.bpm : setting('bpm');
+      var id = regList('sec' + oi, chords, { loop: setting('loop'), bpm: bpm }), sid = regList('song' + oi, song, { loop: setting('loop'), bpm: bpm });
+      var nb = o.chords.filter(function (c) { return c.kind === 'borrowed'; }).length, np = o.chords.filter(function (c) { return c.kind === 'passing'; }).length;
+      var first = o.junction.before ? o.to : o.from, second = o.junction.before ? o.from : o.to;
+      h += '<div class="card opt-card"><div class="card-h"><b>' + esc(o.title) + '</b><span class="stars" aria-label="Flow ' + o.stars + ' of 5">' + '★★★★★'.slice(0, o.stars) + '<i>' + '★★★★★'.slice(o.stars) + '</i></span></div>' +
+        '<div class="kind">' + o.chords.length + ' chords' + (nb ? ' · ' + nb + ' borrowed' : '') + (np ? ' · ' + np + ' passing' : '') + ' · ' + o.bpm + ' bpm suggested</div>' +
+        '<div class="chips wrap" data-seq="' + id + '">' + o.chords.map(function (c, i) {
+          return chip(mk(c.pc, c.q, c.name), { i: i, roman: c.roman, cls: c.kind === 'diatonic' ? '' : c.kind }); }).join('') + '</div>' +
+        '<div class="tags">' + o.mood.tags.map(function (t) { return '<span>' + esc(t) + '</span>'; }).join('') + '</div>' +
+        '<p class="mood">' + pText(o.explanation) + '</p>' +
+        '<p class="aside">Join: ' + pText(o.junction.from + ' → ' + o.junction.to) + ' — ' + pText(o.junction.why) + '</p>' +
+        '<div class="songrow"><div class="cap">In your song</div><div class="chips wrap" data-seq="' + sid + '">' + song.map(function (c, i) {
+          var lab = i === 0 ? '<span class="sec-lab">' + esc(SEC_LABEL[first]) + '</span>' : i === o.songSplit ? '<span class="sec-lab">' + esc(SEC_LABEL[second]) + '</span>' : '';
+          return lab + chip(c, { i: i }); }).join('') + '</div></div>' +
+        '<details class="why-d"><summary>Why it works — step by step</summary>' + o.transitions.map(function (t) {
+          return '<div class="tr"><span class="tr-c">' + pText(t.from) + ' → ' + pText(t.to) + '</span>' + (t.tier <= 4 ? tierBadge(t.tier) : '<span class="badge t5">Unusual</span>') + '<div class="why">' + pText(t.why) + '</div></div>';
+        }).join('') + '</details>' +
+        '<div class="row gap">' + playBtn(id) + playBtn(sid, '▶ Song order', '') + '<button class="btn" data-act="sec-save" data-o="' + oi + '">☆ Save</button><button class="btn" data-act="sec-use" data-o="' + oi + '">Edit</button></div></div>';
+    });
+    h += '<button class="btn wide" data-act="build-sec" data-more="1">🎲 More ideas</button>';
+    return h;
+  }
   function resultsHTML(res) {
     var k = res.key;
     var h = '<div class="keybox"><div><div class="cap">Best-fitting key</div><b>' + pText(k.name) + '</b></div><div class="aside">' + k.fit + ' of ' + k.total + ' chords belong to it' + (k.fit < k.total ? '; the others are borrowed or chromatic colours' : '') + '</div></div>';
@@ -498,8 +567,8 @@
       h += '<details class="card acc"><summary>' + esc(c.t) + '</summary><p>' + pText(c.x) + '</p><div class="chips wrap" data-seq="' + id + '">' + cs.map(function (x, k) { return chip(x, { i: k }); }).join('') + '</div>' + playBtn(id, '▶ Hear example', 'sm') + '</details>';
     });
     h += '<h2 class="sec" id="diagrams">Reading chord diagrams</h2><div class="card"><div class="row gap center">' + diagram(E.voicings(0, 'maj')[0], 0) + diagram(E.voicings(5, 'maj').filter(function (v) { return v.frets[0] !== null; })[0] || E.voicings(5, 'maj')[0], 5) + '</div>' +
-      '<p>Vertical lines are strings, thick low E on the left' + (setting('lefty') ? ' (mirrored: left-handed mode is on)' : '') + '. Horizontal lines are frets. Dots show where to press; <b class="acc-t">orange dots</b> are the root note. ○ above a string = play it open; × = don\'t play it. A number at the left is the starting fret, and a long bar is a barre (one finger across several strings).</p>' +
-      '<p class="aside">Every shape is machine-checked: only chord tones, root in the bass, and the 3rd, 7th and defining tension present (the 5th may be omitted). Shapes listed: an open chord when one exists, a movable shape with the root on the 6th string and on the 5th, and where needed a searched voicing within a 4-fret span.</p></div>';
+      '<p>Vertical lines are strings, thick low E on the left' + (setting('lefty') ? ' (mirrored: left-handed mode is on)' : '') + '. Horizontal lines are frets. Dots show where to press; the number in a dot is the finger (1 index, 2 middle, 3 ring, 4 little finger). <b class="acc-t">Orange dots</b> are the root note. ○ above a string = play it open; × = don\'t play it. "5fr" at the left means the diagram starts at the 5th fret, and a bar is a barre: one finger pressing several strings.</p>' +
+      '<p class="aside">Shapes come first from chords-db, a human-curated chord library, and are then checked by the app: only chord tones, root in the bass, the 3rd, 7th and defining tension present (the 5th may be left out), at most 4 fingers, a stretch of at most 4 frets, and barres only where one finger can really press those strings. Chord types the library lacks (power chords, ♭5, 11, maj7♯11, 7♯11, 7alt) use standard movable templates under the same checks. Order: open position first, then up the neck.</p></div>';
     h += '<h2 class="sec" id="scales">Scales & modes and their moods</h2><div class="card">' + CT.SCALES.map(function (s) { return '<div class="step"><b>' + esc(s.name) + '</b><p>' + esc(s.mood) + '</p></div>'; }).join('') +
       '<button class="btn" data-act="nav" data-to="keys">Open Keys & scales ›</button></div>';
     h += '<h2 class="sec" id="data">About the data</h2><div class="card"><p>Every suggestion is computed on your phone by the chord engine (no internet needed). It covers 420 chords (12 roots × 35 qualities).</p>' +
@@ -607,6 +676,26 @@
       }, 30);
     },
     cfilter: function (el) { createFilter = el.dataset.f; rerender(); },
+    cmode: function (el) { Store.set('createMode', el.dataset.m); Snd.stop(); rerender(); haptic('selection'); },
+    'sec-set': function (el) { var k = el.dataset.k, v = el.dataset.v; setSecOpt(k, /^\d+$/.test(v) ? +v : v); rerender(); haptic('selection'); },
+    'sec-n': function (el) { var o = secOpts(); setSecOpt('count', Math.max(2, Math.min(8, o.count + +el.dataset.d))); rerender(); },
+    'sec-mode': function (el) { var o = secOpts(), m = el.dataset.m, i = o.modes.indexOf(m); if (i >= 0) { if (o.modes.length > 1) o.modes.splice(i, 1); } else o.modes.push(m); setSecOpt('modes', o.modes); rerender(); haptic('selection'); },
+    'build-sec': function (el) {
+      var b = builder(); if (!b.length) return;
+      secSeed = el.dataset.more ? secSeed + 1 : 1;
+      var btn = $('[data-act="build-sec"]'); if (btn) { btn.textContent = 'Building…'; btn.disabled = true; }
+      setTimeout(function () {
+        var o = secOpts(), r = G.buildSection(b, o, secSeed);
+        Snd.stop(); Store.set('secResults', { key: r.key, options: r.options, opts: o }); haptic('success'); rerender();
+        var kb = $('.keybox'), pg = $('.page'); if (kb && pg) pg.scrollTo({ top: kb.offsetTop - 60, behavior: 'smooth' });
+      }, 30);
+    },
+    'sec-save': function (el) {
+      var r = Store.get('secResults', null); if (!r) return; var o = r.options[+el.dataset.o];
+      saveProg(o.title + ' · ' + o.key, o.chords.map(function (c) { return mk(c.pc, c.q, c.name); }), o.key, o.mood.tags, o.bpm);
+      el.textContent = '★ Saved';
+    },
+    'sec-use': function (el) { var r = Store.get('secResults', null); if (!r) return; var o = r.options[+el.dataset.o]; setBuilder(o.chords.map(function (c) { return mk(c.pc, c.q, c.name); })); Snd.stop(); toast('Loaded — now these are your chords'); rerender(); $('.page').scrollTop = 0; },
     'save-opt': function (el) {
       var res = Store.get('results', null); if (!res) return; var o = res.options[+el.dataset.o];
       saveProg(o.title + ' · ' + o.key, o.chords.map(function (c) { return mk(c.pc, c.q, c.name); }), o.key, o.mood.tags, o.bpm);
@@ -645,6 +734,7 @@
   document.addEventListener('change', function (ev) {
     var el = ev.target;
     if (el.dataset.act === 'set-bool') { setSetting(el.dataset.k, el.checked); haptic('selection'); if (route().name === 'create' && Store.get('results', null)) rerender(); }
+    if (el.dataset.act === 'sec-passing') { setSecOpt('passing', el.checked); haptic('selection'); }
     if (el.dataset.act === 'dice-key') { var d = Store.get('dice', { n: 4, mode: 'simple', sameKey: false }); d.sameKey = el.checked; Store.set('dice', d); Store.set('diceOpen', true); }
   });
   document.addEventListener('input', function (ev) {

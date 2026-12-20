@@ -133,6 +133,7 @@ window.CONTENT = (function () {
     ['Find a chord', 'Open Chords, pick a root and a type (or type a name like F#m7b5). Tap Play to hear it, Open for everything about it.'],
     ['See what goes well', 'On a chord page, "Next" ranks the chords that sound good after it. Colours show how common each move is: green core, blue common, purple colour, pink exotic. Tap ▶ on a row to hear the change.'],
     ['Build from random chords', 'Open Create, add chords (or roll the dice), then tap Create progression. You get several orderings of your chords plus versions with connecting chords (marked with +), each with its feeling explained.'],
+    ['Build a song section', 'In Create, switch to "Build a song section". Enter the chords of one part (for example your verse), choose what to build (chorus/refrain, pre-chorus, bridge, intro, outro), how many chords, how much modal colour and from which modes, passing chords and the feel. Each option explains itself and can be played on its own or in song order together with your part.'],
     ['Famous progressions', 'Progressions lists 34 classic progressions in any key, with their mood. Tap ▶ to listen or Open in Create to experiment.'],
     ['Keys & scales', 'Pick a key and scale to see all its chords, their functions and typical progressions.'],
     ['Save things', 'Star chords and save progressions; find them under Saved.'],
@@ -157,7 +158,8 @@ window.CONTENT = (function () {
     ['Wikipedia: Backdoor progression', 'https://en.wikipedia.org/wiki/Backdoor_progression'],
     ['Wikipedia: Coltrane changes', 'https://en.wikipedia.org/wiki/Coltrane_changes'],
     ['The Jazz Piano Site: Line clichés', 'https://www.thejazzpianosite.com/jazz-piano-lessons/jazz-chord-progressions/line-cliches/'],
-    ['guitarscale.org (scales & fingerings)', 'https://www.guitarscale.org/']
+    ['guitarscale.org (scales & fingerings)', 'https://www.guitarscale.org/'],
+    ['chords-db: curated guitar chord shapes (MIT licence)', 'https://github.com/tombatossals/chords-db']
   ];
 
   return { PROG_MOODS: PROG_MOODS, QUALITY_INFO: QUALITY_INFO, QUALITY_GROUPS: QUALITY_GROUPS, SCALES: SCALES, TIERS: TIERS,

@@ -6,6 +6,8 @@ Reference for working with these files in Claude Code. Three files belong togeth
 |---|---|
 | `chord-engine.js` | The rules engine (no dependencies). Source of truth. Runs in Node and in the browser. |
 | `chords.json` | Everything the engine says about all 420 chords (12 roots × 35 qualities), precomputed. One chord per line, so it greps well. |
+| `../App/web/voicings-db.js` | Curated guitar shapes (from chords-db, MIT) used by the engine. Loaded before the engine in the browser; `require`d by it in Node. |
+| `tools/` | `build-voicings.js` (regenerate the shape table from a chords-db `guitar.json`), `audit.js` (compare the app's shapes with chords-db), and chords-db's licence. |
 | `CHORD-RULES.md` | This file: how the suggestions are made, the data format, sources and known limits. |
 
 The published Guitar Chord Atlas page inlines the same `chord-engine.js`.
@@ -103,7 +105,21 @@ Roots inside keys and moves are spelled by scale-degree letter (A major's III is
 
 ## Guitar voicings
 
-Each chord gets up to four shapes: a standard open chord when one exists, a movable shape with the root on the 6th string (E-shape family) and on the 5th (A-shape family), and, where no hand-written template exists, a searched voicing (4-fret span, ≤ 4 fingers counting a barre, root in the bass, all essential tones present). Every voicing is machine-checked: only chord tones, root in the bass, and the 3rd, 7th and defining tension present (the 5th may be omitted).
+Each chord gets 2–4 shapes, chosen in this order of trust:
+
+1. **Curated shapes** from [chords-db](https://github.com/tombatossals/chords-db) (MIT licence), a human-made chord library with finger numbers and barres. `docs/tools/build-voicings.js` keeps only root-position shapes that pass the engine's note check and writes them to `App/web/voicings-db.js` (1,028 shapes for 347 chords), plus the ~40 hand-entered open chords.
+2. **Movable templates**: E-shape (root on the 6th string) and A-shape (root on the 5th string) for every quality. These are the only source for power chords, (♭5), 11 (9sus4), maj7♯11, 7♯11 and 7alt, which chords-db lacks.
+3. **Searched shapes**: only where 1 and 2 leave a string-set empty (4-fret window, root in the bass).
+
+Every shape shown passes all of these checks (`docs/tools/audit.js` and the sweep in the commit history):
+- only chord tones, root in the bass, the 3rd, 7th and defining tension present (the 5th may be left out);
+- at most 4 fingers and a stretch of at most 4 frets;
+- every fretted string has a finger, and a barre only joins strings one finger can press: never across an open string or a lower note, and only the index-finger barre may lie across a muted string. Curated fingerings that break this (e.g. chords-db's Gmaj13 `322232`, which puts one finger on two strings with lower notes between) keep their notes but use the engine's computed fingering.
+
+Display order: the open-position shape first (if any), then up the neck; near-duplicates (same bass string, same fret) are skipped. Result for all 420 chords: 1,437 shapes, 324 chords open with a curated shape, 0 check failures.
+
+### Shape fix (December 2026)
+Before this fix the finger counter ignored partial barres, so standard shapes such as Dm9 `x5355(5)` were rejected as "5 fingers" and replaced with computer-searched shapes (`x57560`). Notes were always correct, but only 83 chords showed the same first shape as a chord chart.
 
 ## Data format of chords.json
 
@@ -184,3 +200,11 @@ Used by the Create page. For any 2–8 chords it:
 3. Tries every ordering and keeps: your order, smoothest loop, strong ending (cadence), smoothest voice leading, tension & release, there and back again.
 4. Adds versions with connecting chords (marked +): a single connector only where a jump scores poorly (secondary dominant, passing dim7, tritone sub, plagal, sus dominant or a pivot chord), jazz ii–V set-ups, and a cadence that resolves home.
 5. Describes the feeling from the harmony: key mode, major/minor balance, borrowed iv / bVI / bVII / bII, chromatic mediants, tritone jumps, dim/aug/sus/power chords, 7th colours, bass direction, cadence vs loop, and how common the moves are. It suggests a tempo and fitting styles.
+
+### Song-section builder (`App/web/generator.js`, `buildSection`)
+
+"These are my verse chords, build me a chorus" (any of intro, verse, pre-chorus, chorus/refrain, bridge, outro). Options: number of chords (2–8), modal colour (none / a little ≈ 1 per 4 chords / lots ≈ half), which modes to borrow from (parallel key, Dorian, Mixolydian, Lydian, Phrygian, harmonic minor, all on the same tonic), passing chords (secondary dominants and passing diminished chords, only ever directly before their target), feel (same / brighter / darker / more tension) and chord size.
+
+- **Pool:** the detected key's own chords (a minor key includes its major V) + chords of the chosen modes that are not in the key (no diminished/augmented) + optional passing chords.
+- **Scoring (beam search, width 160):** the sum of the engine's move scores; where the section starts and ends (e.g. pre-chorus ends on V, bridge avoids the tonic and ends on V, outro ends on I, chorus starts on I/IV); the feel; meeting the colour target; no immediate repeats and at most two of the same chord; contrast with your section (not a copy, preferably a different first chord, new chords for a bridge); and how both sections join in song order (intro → verse → pre-chorus → chorus → bridge → outro).
+- **Output:** up to 5 options that differ in at least 2 chords (3 of them starting on different chords), each with Roman numerals, borrowed/passing chords marked and explained by mode, the join with your section, mood tags, a suggested tempo and a playable song-order preview. "More ideas" reruns with more randomness.

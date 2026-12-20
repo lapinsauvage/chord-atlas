@@ -408,5 +408,229 @@
     return out;
   }
 
-  return { create: create, random: random, transition: trans, detectKey: detectKey, mood: moodOf, cls: cls, mk: mk, analysis: an };
+  /* ================= SONG-SECTION BUILDER =================
+   * "These are my chorus chords — build me a verse" (or pre-chorus, bridge, intro, outro).
+   * Pool = the key's own chords + chords borrowed from chosen modes on the same tonic (+ optional passing chords).
+   * Beam search scores each candidate on: smooth moves (engine tiers), the section's job (where it starts/ends),
+   * the requested feel, the requested amount of modal colour, contrast with your section, and how well the two
+   * sections join in song order. */
+  var ROLES = ['intro', 'verse', 'prechorus', 'chorus', 'bridge', 'outro'];
+  var ROLE_NAME = { intro: 'intro', verse: 'verse', prechorus: 'pre-chorus', chorus: 'chorus', bridge: 'bridge', outro: 'outro' };
+  var MODE_INFO = {
+    parallel: { label: function (k) { return k.sys === 'major' ? 'the parallel minor' : 'the parallel major'; },
+      mood: function (k) { return k.sys === 'major' ? 'a bittersweet, darker shade' : 'a sudden ray of light'; } },
+    dorian: { scale: 'dorian', label: function (k) { return k.tonicName + ' Dorian'; }, mood: function () { return 'hopeful, soulful minor colour'; } },
+    mixolydian: { scale: 'mixolydian', label: function (k) { return k.tonicName + ' Mixolydian'; }, mood: function () { return 'bluesy, classic-rock swagger'; } },
+    lydian: { scale: 'lydian', label: function (k) { return k.tonicName + ' Lydian'; }, mood: function () { return 'dreamy, floating brightness'; } },
+    phrygian: { scale: 'phrygian', label: function (k) { return k.tonicName + ' Phrygian'; }, mood: function () { return 'dark, Spanish drama'; } },
+    harmonic: { scale: 'harmonic', label: function (k) { return k.tonicName + ' harmonic minor'; }, mood: function () { return 'dramatic, classical pull'; } }
+  };
+  // start / end preferences per section, by offset from the tonic (separate tables for major and minor keys)
+  var START = {
+    major: { chorus: { 0: 3, 5: 2.5, 9: 1 }, verse: { 0: 2, 9: 2, 2: 1 }, prechorus: { 5: 2.5, 2: 2, 9: 1.5, 4: 1, 0: -2 },
+      bridge: { 5: 2, 9: 2, 4: 1.5, 2: 1.5, 8: 2, 0: -2 }, intro: { 0: 2, 5: 1 }, outro: { 0: 1, 5: 1 } },
+    minor: { chorus: { 0: 2, 8: 3, 3: 1.5, 5: 1 }, verse: { 0: 3, 8: 1 }, prechorus: { 5: 2.5, 8: 2, 3: 1, 0: -2 },
+      bridge: { 8: 2, 3: 2, 5: 1.5, 10: 1, 0: -2 }, intro: { 0: 2, 8: 1 }, outro: { 0: 1, 8: 1 } }
+  };
+  var END = {
+    major: { chorus: { 7: 2, 0: 2, 5: 1 }, verse: { 7: 1.5, 5: 1, 0: 0.5 }, prechorus: { 7: 4, 2: 1 }, bridge: { 7: 3, 5: 1 }, intro: { 7: 2, 0: 1 }, outro: { 0: 6 } },
+    minor: { chorus: { 7: 2, 0: 2, 10: 1.5, 8: 1 }, verse: { 7: 1.5, 10: 1.5, 8: 1 }, prechorus: { 7: 4, 10: 2 }, bridge: { 7: 3, 10: 1.5 }, intro: { 7: 2, 0: 1 }, outro: { 0: 6 } }
+  };
+  var START_WORD = { 0: 'Home-base', 2: 'Rolling', 3: 'Bold', 4: 'Wistful', 5: 'Lift-off', 7: 'Urgent', 8: 'Cinematic', 9: 'Heartfelt', 10: 'Rock', 1: 'Spanish', 6: 'Restless', 11: 'Edgy' };
+
+  function rngFrom(seed) { var a = (seed >>> 0) || 1; return function () { a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+  function sectionPool(key, level, modes, passing) {
+    var home = key.sys === 'major' ? ['major'] : ['natural', 'harmonic'];
+    var homeScale = E.SCALES[key.sys === 'major' ? 'major' : 'natural'];
+    var pool = [], seen = {};
+    function add(c, kind, extra) { var k = c.pc + ':' + c.q; if (seen[k]) return; seen[k] = 1; pool.push(Object.assign(c, { kind: kind }, extra || {})); }
+    homeScale.forEach(function (off, i) {
+      var q = E.stackQuality(homeScale, off, level) || E.stackQuality(homeScale, off, 0);
+      if (!q) return;
+      if (key.sys === 'minor' && off === 7) q = level ? '7' : 'maj'; // the minor key's usual major V (harmonic minor)
+      add(mk(key.tonic + off, q, E.relName(key.tonicName, off, i + 1, q)), 'diatonic');
+    });
+    var fitsHome = function (c) { var p = corePcs(c); return home.some(function (s) { return E.fitsScale(p, E.SCALES[s], key.tonic); }); };
+    (modes || []).forEach(function (m) {
+      var info = MODE_INFO[m]; if (!info) return;
+      var scName = info.scale || (key.sys === 'major' ? 'natural' : 'major');
+      if (m === 'harmonic' && key.sys === 'minor') return; // already part of a minor key
+      var sc = E.SCALES[scName];
+      sc.forEach(function (off, i) {
+        var q = E.stackQuality(sc, off, level) || E.stackQuality(sc, off, 0);
+        if (!q || /dim|aug|b5|m7b5|maj7#5/.test(q)) return;
+        var c = mk(key.tonic + off, q, E.relName(key.tonicName, off, i + 1, q));
+        if (fitsHome(c)) return;
+        add(c, 'borrowed', { from: info.label(key), fromMood: info.mood(key) });
+      });
+    });
+    if (passing) {
+      pool.filter(function (c) { return c.kind === 'diatonic' && cls(c.q) !== 'd'; }).forEach(function (t) {
+        var v = mk(t.pc + 7, '7', E.relName(t.name, 7, 5, '7'));
+        if (!fitsHome(v)) add(v, 'passing', { target: t, why: 'V7 of ' + t.sym + ' (secondary dominant): it pulls straight into ' + t.sym });
+        var d = mk(t.pc + 11, 'dim7', E.relName(t.name, 11, 7, 'dim7'));
+        if (!fitsHome(d)) add(d, 'passing', { target: t, why: 'passing diminished a half step below ' + t.sym + ': the bass climbs into it' });
+      });
+    }
+    return pool;
+  }
+
+  function buildSection(input, o, seed) {
+    o = o || {};
+    var src = input.map(function (c) { return mk(c.pc, c.q, c.name); });
+    if (!src.length) return { key: null, options: [] };
+    var from = o.from || 'verse', to = o.to || 'chorus', n = Math.max(2, Math.min(8, o.count || 4));
+    var key = detectKey(src);
+    var avgLvl = src.reduce(function (s, c) { return s + Q[c.q].lvl; }, 0) / src.length;
+    var level = o.size === 0 || o.size === 1 || o.size === 2 ? o.size : (avgLvl >= 1.5 ? 2 : avgLvl >= 0.5 ? 1 : 0);
+    var colour = o.colour || 0, feel = o.feel || 'same';
+    var modes = colour ? (o.modes && o.modes.length ? o.modes : ['parallel', 'mixolydian', 'dorian']) : [];
+    var pool = sectionPool(key, level, modes, !!o.passing);
+    var rng = rngFrom(seed || 1);
+    var sysT = key.sys === 'major' ? 'major' : 'minor';
+    var off = function (c) { return mod(c.pc - key.tonic); };
+    var before = ROLES.indexOf(to) < ROLES.indexOf(from); // the new section comes before yours in the song
+    var targetBorrowed = colour === 0 ? 0 : colour === 1 ? Math.max(1, Math.round(n / 4)) : Math.max(2, Math.round(n / 2));
+    var srcKeys = src.map(function (c) { return c.pc + ':' + c.q; });
+    var srcBright = src.filter(function (c) { return /[MDPS]/.test(cls(c.q)); }).length / src.length;
+
+    function partial(seq) {
+      var s = 0, nb = 0, np = 0, last = seq[seq.length - 1];
+      for (var i = 0; i < seq.length - 1; i++) {
+        s += trans(seq[i], seq[i + 1]).score;
+        if (same(seq[i], seq[i + 1])) s -= 5;
+        if (seq[i].kind === 'passing') s += same(seq[i + 1], seq[i].target) ? 3 : -8;
+      }
+      seq.forEach(function (c) { if (c.kind === 'borrowed') nb++; if (c.kind === 'passing') np++; });
+      if (nb > targetBorrowed) s -= 4 * (nb - targetBorrowed);
+      if (np > Math.max(1, Math.floor(n / 3))) s -= 5;
+      var counts = {}; seq.forEach(function (c) { var k = c.pc + ':' + c.q; counts[k] = (counts[k] || 0) + 1; });
+      Object.keys(counts).forEach(function (k) { if (counts[k] > 2) s -= 3 * (counts[k] - 2); });
+      s += (START[sysT][to][off(seq[0])] || 0) * 2;
+      if (seq[0].kind === 'passing') s -= 4;
+      return s + rng() * (seed > 1 ? 3.5 : 1.2); // "More ideas" (seed > 1) explores further from the top picks
+    }
+    function full(seq) {
+      var s = partial(seq), last = seq[seq.length - 1];
+      s += (END[sysT][to][off(last)] || 0) * 2;
+      if (last.kind === 'passing') s -= 6;
+      var nb = seq.filter(function (c) { return c.kind === 'borrowed'; }).length;
+      s -= 3 * Math.abs(nb - targetBorrowed);
+      var hasTonic = seq.some(function (c) { return isTonic(c, key); });
+      if (to === 'chorus' && hasTonic) s += 2;
+      if (to === 'bridge') s -= 1.5 * seq.filter(function (c, i) { return isTonic(c, key) && i < seq.length - 1; }).length;
+      if (to === 'outro' && seq.length > 1) { var pen = off(seq[seq.length - 2]); s += ({ 7: 2, 5: 2, 10: 1.5, 8: 1 })[pen] || 0; }
+      if (to === 'prechorus') for (var i = 0; i < seq.length - 1; i++) { var iv = mod(seq[i + 1].pc - seq[i].pc); if (iv === 1 || iv === 2) s += 0.8; }
+      // feel
+      var bright = seq.filter(function (c) { return /[MDPS]/.test(cls(c.q)); }).length / seq.length;
+      if (feel === 'brighter') s += 6 * bright + (off(seq[0]) === 0 || off(seq[0]) === 5 ? 1.5 : 0);
+      else if (feel === 'darker') s += 6 * (1 - bright) + seq.filter(function (c) { return c.kind === 'borrowed' && /m/.test(cls(c.q)); }).length;
+      else if (feel === 'tense') s += 2 * seq.filter(function (c) { return /[Dd]/.test(cls(c.q)) || cls(c.q) === 'S'; }).length + (off(last) === 7 ? 2 : 0);
+      else s -= 6 * Math.abs(bright - srcBright);
+      // contrast with your section (not for intro/outro, which may quote it)
+      var keys = seq.map(function (c) { return c.pc + ':' + c.q; });
+      if (keys.join() === srcKeys.join()) s -= 12;
+      if (to !== 'intro' && to !== 'outro') {
+        if (keys[0] === srcKeys[0]) s -= 2;
+        var fresh = keys.filter(function (k) { return srcKeys.indexOf(k) < 0; }).length;
+        s += fresh * (to === 'bridge' ? 1.2 : 0.5);
+      }
+      // joins in song order
+      if (before) { s += 0.9 * trans(last, src[0]).score + (to === 'outro' ? 0 : 0.3 * trans(src[src.length - 1], seq[0]).score); }
+      else { s += 0.9 * trans(src[src.length - 1], seq[0]).score + (to === 'outro' ? 0 : 0.3 * trans(last, src[0]).score); }
+      return s;
+    }
+    // beam search
+    var beam = [[]], W = 160;
+    for (var step = 0; step < n; step++) {
+      var next = [];
+      beam.forEach(function (seq) { pool.forEach(function (c) { var s2 = seq.concat([c]); next.push({ seq: s2, s: step === n - 1 ? full(s2) : partial(s2) }); }); });
+      next.sort(function (a, b) { return b.s - a.s; });
+      beam = next.slice(0, W).map(function (x) { return x.seq; });
+      if (step === n - 1) beam = next.slice(0, W);
+    }
+    // pick distinct options (at least 2 chords different from every option already chosen)
+    var picked = [];
+    var distinct = function (x) { return picked.every(function (p) { var d = 0; for (var i = 0; i < n; i++) if (!same(p.seq[i], x.seq[i])) d++; return d >= Math.min(2, n); }); };
+    beam.forEach(function (x) { // first pass: up to 3 options that start on different chords
+      if (picked.length >= 3 || x.s < beam[0].s - 12) return;
+      if (picked.some(function (p) { return same(p.seq[0], x.seq[0]); })) return;
+      if (distinct(x)) picked.push(x);
+    });
+    beam.forEach(function (x) { if (picked.length < 5 && picked.indexOf(x) < 0 && distinct(x)) picked.push(x); });
+    picked.sort(function (a, b) { return b.s - a.s; });
+    var titles = {};
+    var options = picked.map(function (x, i) {
+      var seq = x.seq, last = seq[seq.length - 1];
+      var t = (off(seq[0]) === 0 && !isTonic(seq[0], key) ? (cls(seq[0].q) === 'm' ? 'Shadowed' : 'Sunlit') : (START_WORD[off(seq[0])] || 'Fresh')) + ' ' + ROLE_NAME[to];
+      titles[t] = (titles[t] || 0) + 1; if (titles[t] > 1) t += ' ' + ['', '', 'II', 'III', 'IV', 'V'][titles[t]];
+      var m = moodOf(seq, key, to !== 'outro');
+      var why = [];
+      why.push(startSentence(seq[0], key, to));
+      seq.forEach(function (c) {
+        if (c.kind === 'borrowed') why.push(c.sym + ' (' + E.romanFor(off(c), c.q) + ') is borrowed from ' + c.from + ': ' + c.fromMood + '.');
+        if (c.kind === 'passing') why.push(c.sym + ' is a passing chord — ' + c.why + '.');
+      });
+      why.push(endSentence(last, key, to, before, src[0]));
+      why = why.filter(function (w, k) { return why.indexOf(w) === k; });
+      var j = before ? trans(last, src[0]) : trans(src[src.length - 1], seq[0]);
+      j = { why: reasonIn(before ? last : src[src.length - 1], before ? src[0] : seq[0], key) || j.why, tier: j.tier };
+      var jFrom = before ? last : src[src.length - 1], jTo = before ? src[0] : seq[0];
+      var song = before ? seq.concat(src) : src.concat(seq);
+      return {
+        id: 'sec' + i, title: t, to: to, from: from, key: key.name, bpm: m.bpm, stars: stars(seq, false),
+        chords: seq.map(function (c) {
+          return { pc: c.pc, q: c.q, name: c.name, sym: c.sym, kind: c.kind, from: c.from || null,
+            roman: c.kind === 'passing' ? (c.q === '7' ? 'V7' : 'vii°7') + '/' + E.romanFor(off(c.target), cls(c.target.q) === 'm' ? 'm' : 'maj') : E.romanFor(off(c), c.q) };
+        }),
+        explanation: why.join(' '), mood: m,
+        transitions: describeTransitions(seq, false).map(function (t, k) { var r = reasonIn(seq[k], seq[k + 1], key); if (r) t.why = r; return t; }),
+        junction: { from: jFrom.sym, to: jTo.sym, why: j.why, tier: j.tier, before: before },
+        song: song.map(function (c) { return { pc: c.pc, q: c.q, name: c.name }; }), songSplit: before ? seq.length : src.length
+      };
+    });
+    return { key: key, level: level, pool: pool.length, options: options };
+  }
+  // the engine's reason for a → b that is stated in this key, if there is one
+  function reasonIn(a, b, key) {
+    if (!a || !b) return null;
+    var hit = null, ranked = an(a).ranked;
+    [true, false].forEach(function (exact) {
+      ranked.forEach(function (r) {
+        if (hit || r.pc !== b.pc || (exact ? r.q !== b.q : !compatible(r.q, b.q))) return;
+        hit = r.reasons.filter(function (x) { return x.indexOf(' in ' + key.name) >= 0; })[0] || null;
+      });
+    });
+    return hit;
+  }
+  function startSentence(c, key, role) {
+    var o = mod(c.pc - key.tonic), r = ROLE_NAME[role], R = E.romanFor(o, c.q);
+    if (o === 0 && !isTonic(c, key)) return 'Opens on ' + R + ', the home root in the opposite mode — an unexpected, ' + (cls(c.q) === 'm' ? 'darker' : 'brighter') + ' start.';
+    var map = {
+      0: 'Opens on the home chord (' + R + '), so the ' + r + ' feels grounded' + (role === 'chorus' ? ' — like arriving.' : '.'),
+      5: 'Opens on ' + R + ', a step away from home that gives the ' + r + ' an instant lift.',
+      9: 'Opens on the relative minor (' + R + ') for a more emotional, heartfelt ' + r + '.',
+      2: 'Opens on ' + R + ', a gentle predominant that keeps the ' + r + ' moving forward.',
+      4: 'Opens on ' + R + ', a soft, wistful colour.',
+      7: 'Opens on ' + R + ' for urgency — it wants to resolve straight away.',
+      8: 'Opens on ' + R + ' for a big, cinematic lift.',
+      3: 'Opens on ' + R + ', the relative major, which brightens the ' + r + '.',
+      10: 'Opens on ' + R + ' for a bold, rock-flavoured ' + r + '.',
+      1: 'Opens on ' + R + ' — a dramatic semitone above home.'
+    };
+    return map[o] || ('Opens on ' + R + ' for a fresh colour.');
+  }
+  function endSentence(c, key, role, before, next) {
+    var o = mod(c.pc - key.tonic), R = E.romanFor(o, c.q), r = ROLE_NAME[role];
+    if (role === 'outro') return o === 0 ? (isTonic(c, key) ? 'Ends on the home chord, so the song closes with a full stop.' : cls(c.q) === 'm' ? 'Ends on the home root turned minor — a dark, haunting last chord.' : 'Ends on the home root turned major — a bright Picardy-third finish.') : 'Ends away from home, so the song fades out unresolved.';
+    if (o === 0 && !isTonic(c, key)) return cls(c.q) === 'm' ? 'Ends on the home root turned minor — a dark twist that leaves an ache.' : 'Ends on the home root turned major (a Picardy third) — a bright, hopeful arrival.';
+    if (o === 7 && cls(c.q) === 'm') return 'Ends on ' + R + ', a soft minor dominant that leans towards ' + (before ? 'your ' + next.sym : 'what comes next') + ' without forcing it.';
+    if (o === 7) return 'Ends on ' + R + ', the dominant, so it pulls hard into ' + (before ? 'your ' + next.sym : 'what comes next') + '.';
+    if (o === 0) return 'Ends on the home chord, so the ' + r + ' feels complete.';
+    if (o === 10 && key.sys === 'minor') return 'Ends on ' + R + ', which leads naturally back to the minor home chord.';
+    return 'Ends on ' + R + ', leaving the ' + r + ' open so it flows on.';
+  }
+
+  return { create: create, random: random, transition: trans, detectKey: detectKey, mood: moodOf, cls: cls, mk: mk, analysis: an,
+    buildSection: buildSection, ROLES: ROLES, ROLE_NAME: ROLE_NAME, MODES: Object.keys(MODE_INFO) };
 });

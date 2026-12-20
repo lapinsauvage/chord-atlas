@@ -927,13 +927,51 @@
     return f;
   }
 
-  function fingersNeeded(f) {
-    var fretted = f.filter(function (v) { return v !== null && v > 0; });
-    if (!fretted.length) return 0;
-    var min = Math.min.apply(null, fretted);
-    var atMin = fretted.filter(function (v) { return v === min; }).length;
-    var above = fretted.length - atMin;
-    return above + (atMin > 0 ? 1 : 0) + (atMin > 1 ? 0 : 0);
+  // Fingering: one finger can press several strings at the same fret (barre / partial barre) when every
+  // string in between is fretted higher (pressed by other fingers on top) — never across an open string or a
+  // lower note. Only the index-finger barre (lowest fret) may also lie across a muted string.
+  // Returns {count, fingers[6], barres:[{fret, from, to}]} or null when it needs more than 4 fingers.
+  function fingering(f) {
+    var frets = f.filter(function (v) { return v !== null && v > 0; });
+    var fingers = [0, 0, 0, 0, 0, 0], barres = [];
+    if (!frets.length) return { count: 0, fingers: fingers, barres: barres };
+    var min = Math.min.apply(null, frets);
+    var levels = frets.filter(function (v, i, a) { return a.indexOf(v) === i; }).sort(function (a, b) { return a - b; });
+    var runs = [];
+    levels.forEach(function (fr) {
+      var cur = null;
+      for (var s = 0; s < 6; s++) {
+        if (f[s] === fr) {
+          if (cur && canBridge(cur.to, s, fr)) cur.to = s;
+          else { cur = { fret: fr, from: s, to: s }; runs.push(cur); }
+        }
+      }
+    });
+    function canBridge(a, b, fr) {
+      for (var k = a + 1; k < b; k++) {
+        var v = f[k];
+        if (v === null) { if (fr !== min) return false; continue; }
+        if (v === 0 || v < fr) return false;
+      }
+      return true;
+    }
+    if (runs.length > 4) return null;
+    runs.forEach(function (r, i) {
+      for (var s = r.from; s <= r.to; s++) if (f[s] === r.fret) fingers[s] = i + 1;
+      if (r.to > r.from) barres.push({ fret: r.fret, from: r.from, to: r.to });
+    });
+    return { count: runs.length, fingers: fingers, barres: barres };
+  }
+  function fingersNeeded(f) { var g = fingering(f); return g ? g.count : 99; }
+  function fingeringPossible(f, fingers) {
+    for (var fg = 1; fg <= 4; fg++) {
+      var ss = []; for (var s = 0; s < 6; s++) if (fingers[s] === fg && f[s] > 0) ss.push(s);
+      if (ss.length < 2) continue;
+      var fr = f[ss[0]];
+      if (ss.some(function (x) { return f[x] !== fr; })) return false;
+      for (var k = ss[0] + 1; k < ss[ss.length - 1]; k++) { var v = f[k]; if (v !== null && (v === 0 || v < fr)) return false; }
+    }
+    return true;
   }
 
   function searchVoicing(pc, qid, bass) {
@@ -980,39 +1018,82 @@
     return best;
   }
 
+  // Curated shapes (chords-db, MIT) — loaded from voicings-db.js when present
+  var VDB = null;
+  try { VDB = (typeof window !== 'undefined' && window.ChordVoicingsDB) || (typeof require === 'function' ? require('./voicings-db.js') : null); } catch (e) { VDB = null; }
+
+  var STRING_NAME = ['6th', '5th', '4th', '3rd', '2nd', '1st'];
   var voicingCache = {};
+  // Up to 4 shapes per chord. Order: an open-position shape if one exists, then a movable shape with the root on
+  // the 6th, 5th and 4th string. Curated (human-made) shapes always win over the engine's templates, and templates
+  // over computer-searched shapes. Every shape passes checkVoicing() and needs at most 4 fingers.
   function voicings(pc, qid) {
     var key = mod(pc) + ':' + qid; if (voicingCache[key]) return voicingCache[key];
-    var res = [], seen = {};
-    function push(f, label, src) {
+    var cands = [], seen = {};
+    function push(f, src, fingers, dbBarres) {
       if (!f) return; var k = fretsToString(f); if (seen[k]) return;
       if (!checkVoicing(f, pc, qid)) return;
       var fr = f.filter(function (v) { return v !== null && v > 0; });
-      if (fr.length && (Math.max.apply(null, fr) - Math.min.apply(null, fr)) > 4) return;
-      if (fingersNeeded(f) > 4 && src !== 'open') return;
-      seen[k] = 1; res.push({ frets: f, tab: k, label: label, source: src });
+      var lo = fr.length ? Math.min.apply(null, fr) : 0, hi = fr.length ? Math.max.apply(null, fr) : 0;
+      if (hi - lo > (src === 'search' ? 3 : 4) || hi > 17) return;
+      var g = fingering(f);
+      if (!g && src !== 'curated') return;
+      var barres = g ? g.barres : [];
+      // a curated shape whose finger list misses a fretted string falls back to the computed fingering
+      if (fingers && f.some(function (v, s) { return v !== null && v > 0 && !fingers[s]; })) { if (!g) return; fingers = null; }
+      // ...and so does one whose finger would have to press two frets, or lie across an open string or a lower note
+      if (fingers && !fingeringPossible(f, fingers)) { if (!g) return; fingers = null; }
+      if (src === 'curated' && fingers) {
+        // a barre joins only the strings that ONE finger presses at that fret (the finger used most there)
+        barres = (dbBarres || []).map(function (bf) {
+          var count = {}; f.forEach(function (v, s) { if (v === bf && fingers[s]) count[fingers[s]] = (count[fingers[s]] || 0) + 1; });
+          var fg = Object.keys(count).sort(function (a, b) { return count[b] - count[a]; })[0];
+          var idx = []; f.forEach(function (v, s) { if (v === bf && String(fingers[s]) === fg) idx.push(s); });
+          return idx.length > 1 ? { fret: bf, from: idx[0], to: idx[idx.length - 1] } : null;
+        }).filter(Boolean);
+      }
+      var bass = f.findIndex(function (v) { return v !== null; });
+      seen[k] = 1;
+      cands.push({ frets: f, tab: k, source: src, fingers: (src === 'curated' && fingers) ? fingers : (g ? g.fingers : [0, 0, 0, 0, 0, 0]),
+        barres: barres, bass: bass, lo: lo, open: f.indexOf(0) >= 0 && hi <= 4, rank: { curated: 0, template: 1, search: 2 }[src] });
     }
+    (VDB && VDB[key] || []).forEach(function (s) { push(s[0].map(function (v) { return v < 0 ? null : v; }), 'curated', s[1], s[2]); });
     var o = OPEN[NAME_MAJ[mod(pc)] + ':' + qid] || OPEN[NAME_MIN[mod(pc)] + ':' + qid];
-    if (o) push(parseFrets(o), 'Open position', 'open');
-    function pushShape(shape, s, label, src) {
+    if (o) push(parseFrets(o), 'curated');
+    function pushShape(shape, s) {
       var f = fromShape(shape, pc, s); if (!f) return;
-      if (seen[fretsToString(f)]) { // same as the open chord → offer the same shape an octave up instead
+      if (seen[fretsToString(f)] && f.indexOf(0) >= 0) { // same as an open chord → the same shape an octave up
         var g = f.map(function (v) { return v === null ? null : v + 12; });
         if (Math.max.apply(null, g.filter(function (v) { return v !== null; })) > 17) return;
         f = g;
       }
-      push(f, label, src);
+      push(f, 'template');
     }
-    if (SHAPE_E[qid]) pushShape(SHAPE_E[qid], 0, 'Root on 6th string', 'shape-E');
-    if (SHAPE_A[qid]) pushShape(SHAPE_A[qid], 1, 'Root on 5th string', 'shape-A');
-    var hasE = res.some(function (v) { return v.frets[0] !== null; });
-    var hasA = res.some(function (v) { return v.frets[0] === null && v.frets[1] !== null; });
-    if (!hasE) push(searchVoicing(pc, qid, 0), 'Root on 6th string', 'search');
-    if (!hasA) push(searchVoicing(pc, qid, 1), 'Root on 5th string', 'search');
-    if (res.length < 3) push(searchVoicing(pc, qid, 2), 'Root on 4th string', 'search');
-    res.forEach(function (v) {
-      v.midi = v.frets.map(function (fr, s) { return fr === null ? null : OPEN_MIDI[s] + fr; });
-      v.notes = v.frets.map(function (fr, s) { return fr === null ? null : FLAT[mod(OPEN_STR[s] + fr)]; });
+    if (SHAPE_E[qid]) pushShape(SHAPE_E[qid], 0);
+    if (SHAPE_A[qid]) pushShape(SHAPE_A[qid], 1);
+    [0, 1, 2].forEach(function (b) {
+      var have = cands.some(function (c) { return c.bass === b; });
+      if (!have && (b < 2 || cands.length < 3)) push(searchVoicing(pc, qid, b), 'search');
+    });
+    var byQuality = function (a, b) { return a.rank - b.rank || a.lo - b.lo; };
+    var res = [];
+    var openOnes = cands.filter(function (c) { return c.open; }).sort(byQuality);
+    if (openOnes.length) res.push(openOnes[0]);
+    [0, 1, 2].forEach(function (b) {
+      var c = cands.filter(function (x) { return !x.open && x.bass === b && res.indexOf(x) < 0; }).sort(byQuality)[0];
+      if (c && res.length < 4) res.push(c);
+    });
+    cands.slice().sort(byQuality).forEach(function (c) {
+      var nearDup = res.some(function (r) { return r.bass === c.bass && r.lo === c.lo; });
+      if (res.length < 4 && res.indexOf(c) < 0 && !nearDup) res.push(c);
+    });
+    // display order: open position first, then up the neck
+    res.sort(function (a, b) { return (b.open - a.open) || a.lo - b.lo || a.bass - b.bass; });
+    res = res.map(function (c) {
+      return { frets: c.frets, tab: c.tab, source: c.source, fingers: c.fingers, barres: c.barres,
+        label: c.open ? 'Open position' : 'Root on ' + STRING_NAME[c.bass] + ' string · fret ' + c.frets[c.bass],
+        midi: c.frets.map(function (fr, s) { return fr === null ? null : OPEN_MIDI[s] + fr; }),
+        notes: c.frets.map(function (fr, s) { return fr === null ? null : FLAT[mod(OPEN_STR[s] + fr)]; }) };
     });
     voicingCache[key] = res;
     return res;
@@ -1062,7 +1143,7 @@
     var groups = {}; moves.forEach(function (m) { (groups[m.cat] = groups[m.cat] || []).push(m); });
     return {
       chord: info, level: level, levelName: ['triads', 'sevenths', 'extended'][level],
-      voicings: voicings(pc, qid).map(function (v) { return { tab: v.tab, frets: v.frets, label: v.label, source: v.source, midi: v.midi, notes: v.notes }; }),
+      voicings: voicings(pc, qid).map(function (v) { return { tab: v.tab, frets: v.frets, label: v.label, source: v.source, fingers: v.fingers, barres: v.barres, midi: v.midi, notes: v.notes }; }),
       keys: { core: kc.core !== qid ? kc.coreSymbol : null, contexts: kc.contexts },
       ranked: ranked,
       moves: Object.keys(CATS).filter(function (c) { return groups[c]; }).map(function (c) { return { category: c, title: CATS[c], moves: groups[c] }; }),
@@ -1118,7 +1199,7 @@
     OPEN_STR: OPEN_STR, OPEN_MIDI: OPEN_MIDI,
     mod: mod, symbol: symbol, rootName: rootName, chordInfo: chordInfo, parseChord: parseChord, stackQuality: stackQuality,
     romanFor: romanFor, keyContexts: keyContexts, chromaticMoves: chromaticMoves, approachMoves: approachMoves,
-    progressionsFor: progressionsFor, voicings: voicings, checkVoicing: checkVoicing, parseFrets: parseFrets,
+    progressionsFor: progressionsFor, voicings: voicings, checkVoicing: checkVoicing, parseFrets: parseFrets, fingering: fingering,
     analyze: analyze, analyzeSymbol: analyzeSymbol, textReport: textReport, buildAll: buildAll,
     PROGS: PROGS, SYS_LABEL: SYS_LABEL, slotQuality: slotQuality, relName: relName, tonicNameFor: tonicNameFor,
     pcOfName: pcOfName, ch: ch, fitsScale: fitsScale, intervalLabel: intervalLabel

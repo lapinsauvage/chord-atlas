@@ -10,8 +10,9 @@ A guitar chord companion that works fully offline: pick any chord and see what g
 |---|---|
 | **Home** | Search any chord by name, shortcuts to every section, recent chords, "Surprise me". |
 | **Chords** | Pick a root and one of 35 chord types (or type a name). Preview, play, open, or add to Create. |
-| Chord page | Notes and formula, guitar shapes (tap to hear), and five tabs: **Next** (ranked chords that go well after it, with reasons and ▶ to hear the change), **Keys** (every key/mode/scale it lives in), **Moves** (substitutions, borrowed chords, passing chords, mediants, neo-Riemannian, cycles), **Lead-ins** (ways to arrive at it), **Progressions** (famous ones containing it). Filter by tier and chord size. |
+| Chord page | Notes and formula, guitar shapes with finger numbers (curated from chords-db, every one checked; tap to hear), and five tabs: **Next** (ranked chords that go well after it, with reasons and ▶ to hear the change), **Keys** (every key/mode/scale it lives in), **Moves** (substitutions, borrowed chords, passing chords, mediants, neo-Riemannian, cycles), **Lead-ins** (ways to arrive at it), **Progressions** (famous ones containing it). Filter by tier and chord size. |
 | **Create** | Add up to 8 chords or roll random ones (simple / with 7ths / anything, optionally in one key). **Create progression** gives several options: orderings that use only your chords, and versions with connecting chords (marked +). Each option has a flow rating, Roman numerals, mood tags, an explanation of the feeling, suitable styles, a suggested tempo, a step-by-step "why it works", and can be played, looped, saved or edited. |
+| Create → **Build a song section** | Say what your chords are (verse, pre-chorus, chorus/refrain, bridge, intro) and what to build (any of those or an outro). Choose the number of chords, modal colour (none / a little / lots) and which modes to borrow from, passing chords, feel and chord size. Each option marks borrowed and passing chords, explains them, shows how it joins your part, and plays alone or in song order. |
 | **Progressions** | 34 classic progressions in any key and chord size, with mood, description and example songs. |
 | Keys & scales | 12 scales/modes in every key: notes, scale playback, chords with functions, and progressions to try. |
 | Chord types | All 35 qualities with formula, notes and sound description, on any root. |
@@ -24,6 +25,7 @@ A guitar chord companion that works fully offline: pick any chord and see what g
 ```text
 App/web/            the app itself (HTML/CSS/JS, runs offline inside both native shells)
   chord-engine.js   music-theory engine (fixed version of the uploaded engine)
+  voicings-db.js    curated guitar shapes from chords-db (MIT), checked by the engine
   generator.js      progression creator + mood analysis
   content.js        all explanatory text
   audio.js          synthesiser and sequencer
